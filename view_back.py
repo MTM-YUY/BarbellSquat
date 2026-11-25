@@ -15,7 +15,7 @@ import torch.nn.functional as F
 # ============================================================
 # 定数
 # ============================================================
-ROUND_NUM = 23
+ROUND_NUM = 24
 RESIZE_SCALE = 1.0
 STATUS_THRESHOLD = 10
 POINT_HIP_WINDOW = 10
@@ -94,7 +94,7 @@ BODY_CONNECTIONS = [
 REVIEW_COMMENTS = {
     "knee_valgus": "・臀部を下げる際、膝が内側に入っています。つま先と同じ方向に膝を曲げるようにしましょう\n",
     "caution_barbell_tilt": "・身体が左右でやや傾いています。バーベルが水平となるように注意しましょう\n",
-    "warning_barbell_tilt": "・身体が左右で非常に傾いています。危険なのでバーベルが水平となるように意識してください\n",
+    "warning_barbell_tilt": "・身体が左右で非常に傾いています。バーベルが水平となるように意識してください\n",
     "stance_width_too_wide": "・足幅が広すぎるので、肩幅程度に開きましょう\n",
     "stance_width_too_narrow": "・足幅が狭すぎるので、肩幅程度に開きましょう\n",
 }

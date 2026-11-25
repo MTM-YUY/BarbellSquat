@@ -9,7 +9,7 @@ import queue
 import pandas as pd
 
 # 定数
-ROUND_NUM = 23
+ROUND_NUM = 24
 RESIZE_SCALE = 1.0
 STATUS_THRESHOLD = 15       # 腰のy座標変動量（px）でstatus判定するしきい値
 HEAD_ANGLE_THRESHOLD = 5    # 頭と身体の傾き差（度）で警告するしきい値
@@ -565,8 +565,8 @@ def main():
                 
 
             # 角度計算
-            theta_hip = calculate_theta(pt["right_knee"], pt["right_hip"], pt["right_shoulder"])
-            theta_knee = calculate_theta(pt["right_hip"], pt["right_knee"], pt["right_heel"])
+            # theta_hip = calculate_theta(pt["right_knee"], pt["right_hip"], pt["right_shoulder"])
+            # theta_knee = calculate_theta(pt["right_hip"], pt["right_knee"], pt["right_heel"])
 
 
             # CSVバッファへ追記
@@ -629,12 +629,6 @@ def main():
         cv2.imshow("view side", frame)
         frame_count += 1
 
-
-        # # 顔の向きが下向きすぎと前向きすぎの両方判定された場合の処理　出力コメントを変更
-        # if rep_state.review_flg["head_not_tilt"] and rep_state.review_flg["head_too_tilt"]:
-        #     rep_state.review_flg["head_not_tilt"] = False
-        #     rep_state.review_flg["head_too_tilt"] = False
-        #     rep_state.review_flg["head_unstable"] = True
 
         # レビューコメント書き込み
         if camera_view_ok_flg == True:
