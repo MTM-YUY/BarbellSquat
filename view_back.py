@@ -22,6 +22,7 @@ POINT_HIP_WINDOW = 10
 CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
+STANDING_TIPTOE_THRESHOLD = 40 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
 
 
 # フラグ
@@ -94,9 +95,10 @@ BODY_CONNECTIONS = [
 REVIEW_COMMENTS = {
     "knee_valgus": "・臀部を下げる際、膝が内側に入っています。つま先と同じ方向に膝を曲げるようにしましょう\n",
     "caution_barbell_tilt": "・身体が左右でやや傾いています。バーベルが水平となるように注意しましょう\n",
-    "warning_barbell_tilt": "・身体が左右で非常に傾いています。バーベルが水平となるように意識してください\n",
+    "warning_barbell_tilt": "・身体が左右で非常に傾いています。バーベルが水平となるように意識しましょう\n",
     "stance_width_too_wide": "・足幅が広すぎるので、肩幅程度に開きましょう\n",
     "stance_width_too_narrow": "・足幅が狭すぎるので、肩幅程度に開きましょう\n",
+    "standing_tiptoe": "・動作中につま先立ちになっているので、踵を浮かせないように意識しましょう"
 }
 
 # ------------------------------------------------------------
@@ -125,6 +127,8 @@ HUD_LAYOUT = {
     "stance_width_ok":         (30, 210, COLOR_GREEN),    # 足幅ok
     "stance_width_too_wide":   (30, 210, COLOR_RED),      # 足幅開きすぎ
     "stance_width_too_narrow": (30, 210, COLOR_RED),      # 足幅狭すぎ
+    "standing_tiptoe":         (30, 150, COLOR_RED),      # つま先立ち
+    "not_standing_tiptoe":     (30, 150, COLOR_GREEN),    # つま先立ちじゃない
     "camera_view_NG":          (120, 30, COLOR_RED),      # カメラの画角NG
     "camera_view_OK":          (120, 30, COLOR_GREEN),    # カメラの画角OK
 }
@@ -379,7 +383,11 @@ def calculate_tiptoe_tilt(left_foot_index: Points, left_heel: Points, right_foot
 
 
 def detect_standing_tiptoe(first_left_tiptoe_tilt: int, first_right_tiptoe_tilt: int, bottom_left_tiptoe_tilt: int, bottom_right_tiptoe_tilt: int) -> str:
-    return "standing_tiptoe"
+    if abs(bottom_left_tiptoe_tilt - first_left_tiptoe_tilt) >= STANDING_TIPTOE_THRESHOLD or abs(bottom_right_tiptoe_tilt - first_right_tiptoe_tilt) >= STANDING_TIPTOE_THRESHOLD:
+        return "standing_tiptoe"
+    else:
+        return "not_standing_tiptoe"
+
 
 
 def infer_csv(file_path):
@@ -550,6 +558,14 @@ def main():
                 bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 print(f"bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = {bottom_left_tiptoe_tilt}, {bottom_right_tiptoe_tilt}")
 
+
+                result_standing_tiptoe = detect_standing_tiptoe(first_left_tiptoe_tilt, first_right_tiptoe_tilt, bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt)
+
+                if result_standing_tiptoe == "standing_tiptoe":
+                    rep_state.review_flg["standing_tiptoe"] = True
+                    draw_label(frame, "standing_tiptoe", "standing_tiptoe")
+                elif result_standing_tiptoe == "not_standing_tiptoe":
+                    draw_label(frame, "not_standing_tiptoe", "not_standing_tiptoe")
 
             barbell_tilt_class, barbell_tilt = detect_barbell_tilt(pt["left_wrist"], pt["right_wrist"])
             if barbell_tilt_class == "true":
