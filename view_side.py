@@ -9,7 +9,7 @@ import queue
 import pandas as pd
 
 # 定数
-ROUND_NUM = 24
+ROUND_NUM = 26
 RESIZE_SCALE = 1.0
 STATUS_THRESHOLD = 15       # 腰のy座標変動量（px）でstatus判定するしきい値
 HEAD_ANGLE_THRESHOLD = 5    # 頭と身体の傾き差（度）で警告するしきい値
@@ -106,6 +106,7 @@ HUD_LAYOUT = {
     "status":            (30, 30,  COLOR_GREEN),    # down/up/stay ステータス
     "reps":              (30, 60,  COLOR_GREEN),    # rep回数
     "recording":         (30, 90,  COLOR_MAGENTA),  # rep記録中フラグ("now")
+    "bottom_frame":      (120, 90,  COLOR_MAGENTA),  # ボトム姿勢
     "gaze":              (30, 120, COLOR_CYAN),     # 視線
     "gaze_true":         (30, 150, COLOR_GREEN),    # 視線おｋ
     "gaze_close":        (30, 150, COLOR_RED),      # 視線下すぎ
@@ -378,13 +379,13 @@ def judge_bottom_gaze(eye_point: Points, mouth_point: Points) -> tuple[str, floa
 
 
 def judge_torso_tilt(hip_point: Points, shoulder_point: Points) -> tuple[str, int]:
-    dx = shoulder_point.x - hip_point.x
-    dy = shoulder_point.y - hip_point.y
+    dx = abs(shoulder_point.x - hip_point.x)
+    dy = abs(shoulder_point.y - hip_point.y)
 
     angle_rad = math.atan2(dx, dy)
 
     # ラジアンから度に変換
-    angle_deg = int(180 - math.degrees(angle_rad))
+    angle_deg = int(math.degrees(angle_rad))
 
     """35度未満は直立すぎ、45度以上は前傾すぎ"""
     if TORSO_TOO_FORWARD_THRESHOLD < angle_deg:
@@ -508,12 +509,12 @@ def main():
 
         draw_label(frame, "reps", f"reps:{rep_state.count}")
 
-        # rep中の処理
+        """rep中の処理"""
         if rep_state.is_recording:
             rep_state.tick()
             draw_label(frame, "recording", "now")
 
-            # カメラの画角チェック
+            """rep開始時の処理"""
             if rep_state.frame_count == 1:
                 # カメラの画角チェック
                 camera_view_ok_flg_from_distance, body_distance = check_camera_view_from_knee_distance(pt["left_knee"], pt["right_knee"])
@@ -534,23 +535,13 @@ def main():
             elif camera_view_ok_flg == False:
                 draw_label(frame, "camera_view_NG", f"camera_view_NG:({body_distance:.2f},{left_elbow_reliability:.3f},{tilt:.1f})")
 
-            # 体感前傾角度の良否判定
-            if status == "stay" and before_status == "down" and before_before_status == "down":
-                torso_tilt_flg, torso_tilt = judge_torso_tilt(pt["right_hip"], pt["right_shoulder"])
-                if torso_tilt_flg == "too_upright":
-                    rep_state.review_flg["torso_too_upright"] = True
-                    draw_label(frame, "torso_too_upright", f"torso_too_upright:{torso_tilt}")
-                elif torso_tilt_flg == "too_forward":
-                    rep_state.review_flg["torso_too_forward"] = True
-                    draw_label(frame, "torso_too_forward", f"torso_too_forward:{torso_tilt}")
-                else:
-                    draw_label(frame, "torso_ok", f"torso_ok:{torso_tilt}")
 
-
-            # 顔の傾きの良否判定
+            """ボトム姿勢の処理"""
             if status == "stay" and before_status == "down" and before_before_status == "down":
+                draw_label(frame, "bottom_frame", "bottom")
+
+                # 顔の傾きの良否判定
                 bottom_gaze_flg, bottom_gaze = judge_bottom_gaze(pt["right_eye"], pt["right_mouth"])
-
                 
                 draw_label(frame, "gaze", f"gaze:{bottom_gaze:.2f}")
 
@@ -562,6 +553,18 @@ def main():
                 elif bottom_gaze_flg == "gaze_close":
                     rep_state.review_flg["gaze_close"] = True
                     draw_label(frame, "gaze_close", f"gaze:{bottom_gaze_flg}")
+
+
+                # 体感前傾角度の良否判定
+                torso_tilt_flg, torso_tilt = judge_torso_tilt(pt["right_hip"], pt["right_shoulder"])
+                if torso_tilt_flg == "too_upright":
+                    rep_state.review_flg["torso_too_upright"] = True
+                    draw_label(frame, "torso_too_upright", f"torso_too_upright:{torso_tilt}")
+                elif torso_tilt_flg == "too_forward":
+                    rep_state.review_flg["torso_too_forward"] = True
+                    draw_label(frame, "torso_too_forward", f"torso_too_forward:{torso_tilt}")
+                else:
+                    draw_label(frame, "torso_ok", f"torso_ok:{torso_tilt}")
                 
 
             # 角度計算

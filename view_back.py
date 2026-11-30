@@ -15,7 +15,7 @@ import torch.nn.functional as F
 # ============================================================
 # 定数
 # ============================================================
-ROUND_NUM = 24
+ROUND_NUM = 26
 RESIZE_SCALE = 1.0
 STATUS_THRESHOLD = 10
 POINT_HIP_WINDOW = 10
@@ -114,6 +114,7 @@ HUD_LAYOUT = {
     "status":                  (30, 30,  COLOR_GREEN),    # down/up/stay ステータス
     "reps":                    (30, 60,  COLOR_GREEN),    # rep回数
     "recording":               (30, 90,  COLOR_MAGENTA),  # rep記録中フラグ("now")
+    "bottom_frame":            (120, 90,  COLOR_MAGENTA),  # ボトム姿勢
     "barbell_tilt":            (30, 120, COLOR_YELLOW),   # バーベル傾き警告
     "knee_valgus_result":      (30, 180, COLOR_RED),      # rep終了後のニーイン判定結果
     "shoulder_tilt":           (350, 60,  COLOR_GREEN),   # 肩の傾き
@@ -349,6 +350,38 @@ def judge_stance_width(left_elbow: Points, left_shoulder: Points, left_hip: Poin
     return judge
 
 
+def calculate_tiptoe_tilt(left_foot_index: Points, left_heel: Points, right_foot_index: Points, right_heel: Points) -> tuple[float, float]:
+    """左足と右足の傾きをそれぞれ算出"""
+    """左足も右足もつま先から見たかかとの角度 つま先とかかとに下ろしたy軸の角度"""
+    left_dx = left_heel.x - left_foot_index.x
+    left_dy = left_heel.y - left_foot_index.y
+
+    left_angle_rad = math.atan2(left_dx, left_dy)
+    
+    # ラジアンから度に変換
+    if int(math.degrees(left_angle_rad)) >= 0:
+        left_angle_deg = int(math.degrees(left_angle_rad))
+    else:
+        left_angle_deg = 180 - abs(int(math.degrees(left_angle_rad)))
+
+    right_dx = right_foot_index.x - right_heel.x
+    right_dy = right_foot_index.y - right_heel.y
+
+    right_angle_rad = math.atan2(right_dx, right_dy)
+    
+    # ラジアンから度に変換
+    if int(math.degrees(right_angle_rad)) < 0:
+        right_angle_deg = int(abs(math.degrees(right_angle_rad)))
+    else:
+        right_angle_deg = int(180 - math.degrees(right_angle_rad))
+
+    return left_angle_deg, right_angle_deg
+
+
+def detect_standing_tiptoe(first_left_tiptoe_tilt: int, first_right_tiptoe_tilt: int, bottom_left_tiptoe_tilt: int, bottom_right_tiptoe_tilt: int) -> str:
+    return "standing_tiptoe"
+
+
 def infer_csv(file_path):
     data = pd.read_csv(file_path, header=None).values.astype(np.float32)
     tensor = torch.tensor(data).T.unsqueeze(0).to(DEVICE)
@@ -465,6 +498,9 @@ def main():
             status = determine_status(point_hip_10frame, STATUS_THRESHOLD)
             draw_label(frame, "status", status)
 
+
+        # ステータス履歴更新
+        before_before_status = before_status
         before_status = recent_status
         recent_status = status
 
@@ -477,14 +513,14 @@ def main():
 
         draw_label(frame, "reps", f"reps:{rep_state.count}")
 
-        # rep中の処理
+        """rep中の処理"""
         if rep_state.is_recording:
             rep_state.tick()
             draw_label(frame, "recording", "now")
 
-            # 始めの足幅の良否判定
+            """rep開始時の処理"""
             if rep_state.frame_count == 1:
-                """画角の異常判定"""
+                # 画角の異常判定
                 global camera_view_ok_flg
                 camera_view_ok_flg = check_camera_view(frame, landmarks)
                 if camera_view_ok_flg == True:
@@ -492,7 +528,7 @@ def main():
                 else:
                     draw_label(frame, "camera_view_NG", f"camera_view:NG")
                 
-                """足幅の良否判定"""
+                # 足幅の良否判定
                 if judge_stance_width(pt["left_elbow"], pt["left_shoulder"], pt["left_hip"], pt["left_heel"], pt["right_elbow"], pt["right_shoulder"], pt["right_hip"], pt["right_heel"]) == "too_wide":
                     rep_state.review_flg["stance_width_too_wide"] = True
                     draw_label(frame, "stance_width_too_wide", "stance_width_too_wide")
@@ -501,6 +537,19 @@ def main():
                     draw_label(frame, "stance_width_too_narrow", "stance_width_too_narrow")
                 else:
                     draw_label(frame, "stance_width_ok", "stance_width_ok")
+
+                # 初めの両足の角度計算
+                first_left_tiptoe_tilt, first_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"]) 
+                print(f"first_left_tiptoe_tilt, first_right_tiptoe_tilt = {first_left_tiptoe_tilt}, {first_right_tiptoe_tilt}")
+
+
+            """ボトム姿勢の処理"""
+            if status == "stay" and before_status == "down" and before_before_status == "down":
+                draw_label(frame, "bottom_frame", "bottom")
+
+                bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
+                print(f"bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = {bottom_left_tiptoe_tilt}, {bottom_right_tiptoe_tilt}")
+
 
             barbell_tilt_class, barbell_tilt = detect_barbell_tilt(pt["left_wrist"], pt["right_wrist"])
             if barbell_tilt_class == "true":
