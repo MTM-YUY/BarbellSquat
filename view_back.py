@@ -15,7 +15,7 @@ import torch.nn.functional as F
 # ============================================================
 # 定数
 # ============================================================
-ROUND_NUM = 26
+ROUND_NUM = 27
 RESIZE_SCALE = 1.0
 STATUS_THRESHOLD = 10
 POINT_HIP_WINDOW = 10
@@ -23,6 +23,8 @@ CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
 STANDING_TIPTOE_THRESHOLD = 40 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
+BOTTOM_POSTURE_ACCELERATION_THRESHOLD = 0 # ボトム姿勢検出に用いる臀部の加速度の値
+BOTTOM_POSTURE_VELOCITY_THRESHOLD = 0 # ボトム姿勢検出に用いる臀部の速度の値
 
 
 # フラグ
@@ -127,6 +129,7 @@ HUD_LAYOUT = {
     "stance_width_ok":         (30, 210, COLOR_GREEN),    # 足幅ok
     "stance_width_too_wide":   (30, 210, COLOR_RED),      # 足幅開きすぎ
     "stance_width_too_narrow": (30, 210, COLOR_RED),      # 足幅狭すぎ
+    "velocity_acceleration":            (350, 120, COLOR_GREEN),   # 臀部の加速度
     "standing_tiptoe":         (30, 150, COLOR_RED),      # つま先立ち
     "not_standing_tiptoe":     (30, 150, COLOR_GREEN),    # つま先立ちじゃない
     "camera_view_NG":          (120, 30, COLOR_RED),      # カメラの画角NG
@@ -224,6 +227,8 @@ class RepState:
         self.count = 0
         self.frame_count = 0
         self.is_recording = False
+        self.bottom_posture = False
+        self.bottom_reached = False
         self.review_flg = {k: False for k in REVIEW_COMMENTS}
         self.csv_buf = CsvBuffer()
 
@@ -234,6 +239,8 @@ class RepState:
 
     def end_rep(self):
         self.is_recording = False
+        self.bottom_posture = False
+        self.bottom_reached = False
 
     def tick(self):
         self.frame_count += 1
@@ -308,6 +315,19 @@ def check_camera_view(frame, landmarks) -> bool:
         return True
     else:
         return False
+
+
+def detect_bottom_posture(hip_coordinate: list[int]) -> tuple[int, int, bool]:
+    """臀部の直近3フレームの情報から加速度を求め、ボトム姿勢を見つける"""
+    velocity_1 = hip_coordinate[1] - hip_coordinate[0]
+    velocity_2 = hip_coordinate[2] - hip_coordinate[1]
+
+    acceleration = velocity_2 - velocity_1
+
+    if (acceleration == BOTTOM_POSTURE_ACCELERATION_THRESHOLD) and (velocity_2 == BOTTOM_POSTURE_VELOCITY_THRESHOLD):
+        return velocity_2, acceleration, True
+    else:
+        return velocity_2, acceleration, False
 
 
 def ensure_rep_dirs(base: str, mov_name: str, rep_count: int) -> dict:
@@ -389,7 +409,6 @@ def detect_standing_tiptoe(first_left_tiptoe_tilt: int, first_right_tiptoe_tilt:
         return "not_standing_tiptoe"
 
 
-
 def infer_csv(file_path):
     data = pd.read_csv(file_path, header=None).values.astype(np.float32)
     tensor = torch.tensor(data).T.unsqueeze(0).to(DEVICE)
@@ -464,6 +483,7 @@ def main():
     before_status = "none"
     recent_status = "none"
     point_hip_10frame: deque = deque(maxlen=POINT_HIP_WINDOW)
+    hip_coordinate = [0, 0, 0]
     frame_count = 0
     rep_dirs: dict = {}
     between_rep_active = False
@@ -551,13 +571,24 @@ def main():
                 print(f"first_left_tiptoe_tilt, first_right_tiptoe_tilt = {first_left_tiptoe_tilt}, {first_right_tiptoe_tilt}")
 
 
+            hip_coordinate[0] = hip_coordinate[1]
+            hip_coordinate[1] = hip_coordinate[2]
+            hip_coordinate[2] = pt["right_hip"].y
+
+            if (rep_state.frame_count >= 3) and (rep_state.bottom_reached == False):
+                hip_velocity, hip_acceleration, rep_state.bottom_posture = detect_bottom_posture(hip_coordinate)
+                draw_label(frame, "velocity_acceleration", f"v, a = {hip_acceleration}, {hip_velocity}")
+                print(rep_state.bottom_posture)
+
+
             """ボトム姿勢の処理"""
-            if status == "stay" and before_status == "down" and before_before_status == "down":
+            if rep_state.bottom_posture == True and rep_state.bottom_reached == False:
+                rep_state.bottom_reached = True
                 draw_label(frame, "bottom_frame", "bottom")
 
+                # つま先立ち判定
                 bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 print(f"bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = {bottom_left_tiptoe_tilt}, {bottom_right_tiptoe_tilt}")
-
 
                 result_standing_tiptoe = detect_standing_tiptoe(first_left_tiptoe_tilt, first_right_tiptoe_tilt, bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt)
 
