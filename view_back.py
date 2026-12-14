@@ -22,9 +22,9 @@ POINT_HIP_WINDOW = 10
 CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
-STANDING_TIPTOE_THRESHOLD = 40 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
-BOTTOM_POSTURE_ACCELERATION_THRESHOLD = 0 # ボトム姿勢検出に用いる臀部の加速度の値
-BOTTOM_POSTURE_VELOCITY_THRESHOLD = 0 # ボトム姿勢検出に用いる臀部の速度の値
+STANDING_TIPTOE_THRESHOLD = 20 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
+BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
+BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
 
 
 # フラグ
@@ -129,7 +129,7 @@ HUD_LAYOUT = {
     "stance_width_ok":         (30, 210, COLOR_GREEN),    # 足幅ok
     "stance_width_too_wide":   (30, 210, COLOR_RED),      # 足幅開きすぎ
     "stance_width_too_narrow": (30, 210, COLOR_RED),      # 足幅狭すぎ
-    "velocity_acceleration":            (350, 120, COLOR_GREEN),   # 臀部の加速度
+    "velocity_acceleration":   (350, 120, COLOR_GREEN),   # 臀部の加速度
     "standing_tiptoe":         (30, 150, COLOR_RED),      # つま先立ち
     "not_standing_tiptoe":     (30, 150, COLOR_GREEN),    # つま先立ちじゃない
     "camera_view_NG":          (120, 30, COLOR_RED),      # カメラの画角NG
@@ -318,16 +318,19 @@ def check_camera_view(frame, landmarks) -> bool:
 
 
 def detect_bottom_posture(hip_coordinate: list[int]) -> tuple[int, int, bool]:
-    """臀部の直近3フレームの情報から加速度を求め、ボトム姿勢を見つける"""
+    """臀部の速度と、臀部の直近3フレームの情報から算出する加速度からボトム姿勢を見つける"""
     velocity_1 = hip_coordinate[1] - hip_coordinate[0]
     velocity_2 = hip_coordinate[2] - hip_coordinate[1]
 
+    # 判定に用いる速度．複数フレーム間の臀部の座標の変化を使用するのはMediaPipeの検出誤差を考慮するため
+    velocity = hip_coordinate[2] - hip_coordinate[0]
+
     acceleration = velocity_2 - velocity_1
 
-    if (acceleration == BOTTOM_POSTURE_ACCELERATION_THRESHOLD) and (velocity_2 == BOTTOM_POSTURE_VELOCITY_THRESHOLD):
-        return velocity_2, acceleration, True
+    if (BOTTOM_POSTURE_ACCELERATION_THRESHOLD[0] <= acceleration) and (acceleration <= BOTTOM_POSTURE_ACCELERATION_THRESHOLD[1]) and (BOTTOM_POSTURE_VELOCITY_THRESHOLD[0] <= velocity) and (velocity <= BOTTOM_POSTURE_VELOCITY_THRESHOLD[1]):
+        return velocity, acceleration, True
     else:
-        return velocity_2, acceleration, False
+        return velocity, acceleration, False
 
 
 def ensure_rep_dirs(base: str, mov_name: str, rep_count: int) -> dict:
@@ -571,13 +574,16 @@ def main():
                 print(f"first_left_tiptoe_tilt, first_right_tiptoe_tilt = {first_left_tiptoe_tilt}, {first_right_tiptoe_tilt}")
 
 
-            hip_coordinate[0] = hip_coordinate[1]
-            hip_coordinate[1] = hip_coordinate[2]
-            hip_coordinate[2] = pt["right_hip"].y
-
-            if (rep_state.frame_count >= 3) and (rep_state.bottom_reached == False):
+            """ボトム姿勢判定"""
+            # 2フレームごとに処理
+            if rep_state.frame_count % 2 == 0:
+                hip_coordinate[0] = hip_coordinate[1]
+                hip_coordinate[1] = hip_coordinate[2]
+                hip_coordinate[2] = pt["right_hip"].y
+            # 臀部の速度と加速度を用いたボトム姿勢判定
+            if (rep_state.frame_count >= 6) and (rep_state.bottom_reached == False):
                 hip_velocity, hip_acceleration, rep_state.bottom_posture = detect_bottom_posture(hip_coordinate)
-                draw_label(frame, "velocity_acceleration", f"v, a = {hip_acceleration}, {hip_velocity}")
+                draw_label(frame, "velocity_acceleration", f"v, a = {hip_velocity}, {hip_acceleration}")
                 print(rep_state.bottom_posture)
 
 
