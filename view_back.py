@@ -129,7 +129,7 @@ HUD_LAYOUT = {
     "stance_width_ok":         (30, 210, COLOR_GREEN),    # 足幅ok
     "stance_width_too_wide":   (30, 210, COLOR_RED),      # 足幅開きすぎ
     "stance_width_too_narrow": (30, 210, COLOR_RED),      # 足幅狭すぎ
-    "velocity_acceleration":   (350, 120, COLOR_GREEN),   # 臀部の加速度
+    "velocity_acceleration":   (380, 120, COLOR_GREEN),   # 臀部の速度と加速度
     "standing_tiptoe":         (30, 150, COLOR_RED),      # つま先立ち
     "not_standing_tiptoe":     (30, 150, COLOR_GREEN),    # つま先立ちじゃない
     "camera_view_NG":          (120, 30, COLOR_RED),      # カメラの画角NG
@@ -584,7 +584,7 @@ def main():
             if (rep_state.frame_count >= 6) and (rep_state.bottom_reached == False):
                 hip_velocity, hip_acceleration, rep_state.bottom_posture = detect_bottom_posture(hip_coordinate)
                 draw_label(frame, "velocity_acceleration", f"v, a = {hip_velocity}, {hip_acceleration}")
-                print(rep_state.bottom_posture)
+                # print(rep_state.bottom_posture)
 
 
             """ボトム姿勢の処理"""
