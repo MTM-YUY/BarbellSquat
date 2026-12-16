@@ -21,6 +21,8 @@ CHECK_CAMERA_VIEW_KNEE_DISTANCE_THRESHOLD = 40 # 画角が正しいか否かを�
 CHECK_CAMERA_VIEW_BODY_DISTANCE_THRESHOLD = 75 # 画角が正しいか否かを判断する閾値：肩・腰・膝の距離の合計
 CHECK_CAMERA_VIEW_RELIABILITY_THRESHOLD = 0.03 # 画角が正常か否かを判断する閾値：MediaPipeの信頼度(左膝)
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = -0.4 # 画角が正常か否かを判断する閾値：肩、手頸の傾きの絶対値
+BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
+BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
 
 # フラグ
 camera_view_ok_flg = False
@@ -103,20 +105,21 @@ COLOR_CYAN = [255, 255, 0]
 COLOR_RED = [0, 0, 255]
 
 HUD_LAYOUT = {
-    "status":            (30, 30,  COLOR_GREEN),    # down/up/stay ステータス
-    "reps":              (30, 60,  COLOR_GREEN),    # rep回数
-    "recording":         (30, 90,  COLOR_MAGENTA),  # rep記録中フラグ("now")
-    "bottom_frame":      (120, 90,  COLOR_MAGENTA),  # ボトム姿勢
-    "gaze":              (30, 120, COLOR_CYAN),     # 視線
-    "gaze_true":         (30, 150, COLOR_GREEN),    # 視線おｋ
-    "gaze_close":        (30, 150, COLOR_RED),      # 視線下すぎ
-    "gaze_far":          (30, 150, COLOR_RED),      # 視線前すぎ
-    "depth_result":      (30, 180, COLOR_RED),      # rep終了後のしゃがみ深度判定結果
-    "torso_too_upright": (30, 180, COLOR_RED),      # 体幹が直立しすぎ
-    "torso_too_forward": (30, 180, COLOR_RED),      # 体幹が前傾しすぎ
-    "torso_ok":          (30, 180, COLOR_GREEN),    # 体幹おｋ
-    "camera_view_NG":    (120, 30, COLOR_RED),      # カメラの画角NG
-    "camera_view_OK":    (120, 30, COLOR_GREEN),    # カメラの画角OK
+    "status":                  (30, 30,  COLOR_GREEN),    # down/up/stay ステータス
+    "reps":                    (30, 60,  COLOR_GREEN),    # rep回数
+    "recording":               (30, 90,  COLOR_MAGENTA),  # rep記録中フラグ("now")
+    "bottom_frame":           (120, 90,  COLOR_MAGENTA),  # ボトム姿勢
+    "velocity_acceleration":   (380, 120, COLOR_GREEN),   # 臀部の速度と加速度
+    "gaze":                    (30, 120, COLOR_CYAN),     # 視線
+    "gaze_true":               (30, 150, COLOR_GREEN),    # 視線おｋ
+    "gaze_close":              (30, 150, COLOR_RED),      # 視線下すぎ
+    "gaze_far":                (30, 150, COLOR_RED),      # 視線前すぎ
+    "depth_result":            (30, 180, COLOR_RED),      # rep終了後のしゃがみ深度判定結果
+    "torso_too_upright":       (30, 180, COLOR_RED),      # 体幹が直立しすぎ
+    "torso_too_forward":       (30, 180, COLOR_RED),      # 体幹が前傾しすぎ
+    "torso_ok":                (30, 180, COLOR_GREEN),    # 体幹おｋ
+    "camera_view_NG":          (120, 30, COLOR_RED),      # カメラの画角NG
+    "camera_view_OK":          (120, 30, COLOR_GREEN),    # カメラの画角OK
 }
 
 
@@ -186,6 +189,8 @@ class RepState:
         self.count = 0
         self.frame_count = 0
         self.is_recording = False
+        self.bottom_posture = False
+        self.bottom_reached = False
         self.review_flg = {k: False for k in REVIEW_COMMENTS}
 
     def start_rep(self):
@@ -194,6 +199,8 @@ class RepState:
         self.is_recording = True
 
     def end_rep(self):
+        self.bottom_posture = False
+        self.bottom_reached = False
         self.is_recording = False
 
     def tick(self):
@@ -327,6 +334,22 @@ def determine_status(hip_deque: deque, threshold: int) -> str:
     return "stay"
 
 
+def detect_bottom_posture(hip_coordinate: list[int]) -> tuple[int, int, bool]:
+    """臀部の速度と、臀部の直近3フレームの情報から算出する加速度からボトム姿勢を見つける"""
+    velocity_1 = hip_coordinate[1] - hip_coordinate[0]
+    velocity_2 = hip_coordinate[2] - hip_coordinate[1]
+
+    # 判定に用いる速度．複数フレーム間の臀部の座標の変化を使用するのはMediaPipeの検出誤差を考慮するため
+    velocity = hip_coordinate[2] - hip_coordinate[0]
+
+    acceleration = velocity_2 - velocity_1
+
+    if (BOTTOM_POSTURE_ACCELERATION_THRESHOLD[0] <= acceleration) and (acceleration <= BOTTOM_POSTURE_ACCELERATION_THRESHOLD[1]) and (BOTTOM_POSTURE_VELOCITY_THRESHOLD[0] <= velocity) and (velocity <= BOTTOM_POSTURE_VELOCITY_THRESHOLD[1]):
+        return velocity, acceleration, True
+    else:
+        return velocity, acceleration, False
+
+
 def compute_head_angle(p_eye, p_mouth, p_shoulder, p_hip) -> tuple[float, float, float]:
     """顔ベクトルと身体ベクトルの角度差と各傾きを返す。"""
     p0 = np.array([p_eye.x, p_eye.y])
@@ -443,6 +466,7 @@ def main():
     recent_status = "none"
     point_hip_10frame: deque = deque(maxlen=POINT_HIP_WINDOW)
     frame_count = 0
+    hip_coordinate = [0, 0, 0]
     rep_dirs: dict = {}
     between_rep_active = False
     between_rep_dir = ""
@@ -536,8 +560,22 @@ def main():
                 draw_label(frame, "camera_view_NG", f"camera_view_NG:({body_distance:.2f},{left_elbow_reliability:.3f},{tilt:.1f})")
 
 
+            """ボトム姿勢判定"""
+            # 2フレームごとに処理
+            if rep_state.frame_count % 2 == 0:
+                hip_coordinate[0] = hip_coordinate[1]
+                hip_coordinate[1] = hip_coordinate[2]
+                hip_coordinate[2] = pt["right_hip"].y
+            # 臀部の速度と加速度を用いたボトム姿勢判定
+            if (rep_state.frame_count >= 6) and (rep_state.bottom_reached == False):
+                hip_velocity, hip_acceleration, rep_state.bottom_posture = detect_bottom_posture(hip_coordinate)
+                draw_label(frame, "velocity_acceleration", f"v, a = {hip_velocity}, {hip_acceleration}")
+                # print(rep_state.bottom_posture)
+
+
             """ボトム姿勢の処理"""
-            if status == "stay" and before_status == "down" and before_before_status == "down":
+            if rep_state.bottom_posture == True and rep_state.bottom_reached == False:
+                rep_state.bottom_reached = True
                 draw_label(frame, "bottom_frame", "bottom")
 
                 # 顔の傾きの良否判定
