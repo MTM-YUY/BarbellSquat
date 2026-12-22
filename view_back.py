@@ -22,6 +22,7 @@ POINT_HIP_WINDOW = 10
 CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
+CHECK_CAMERA_VIEW_TIPTOE_DEG_THRESHOLD = 15 # 両足のつま先の角度の際から画角異常を判定する際の閾値
 STANDING_TIPTOE_THRESHOLD = 20 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
 BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
 BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
@@ -29,6 +30,7 @@ BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる�
 
 # フラグ
 camera_view_ok_flg = False
+check_camera_view_from_tiptoe_flg = False
 
 
 """ニーイン推論モデル 指定"""
@@ -118,8 +120,10 @@ HUD_LAYOUT = {
     "status":                  (30, 30,  COLOR_GREEN),    # down/up/stay ステータス
     "reps":                    (30, 60,  COLOR_GREEN),    # rep回数
     "recording":               (30, 90,  COLOR_MAGENTA),  # rep記録中フラグ("now")
-    "bottom_frame":            (120, 90,  COLOR_MAGENTA),  # ボトム姿勢
+    "bottom_frame":            (120, 90,  COLOR_MAGENTA), # ボトム姿勢
     "barbell_tilt":            (30, 120, COLOR_YELLOW),   # バーベル傾き警告
+    "left_tiptoe_deg":         (30, 150, COLOR_CYAN),     # 左のつま先の角度
+    "right_tiptoe_deg":        (30, 180, COLOR_CYAN),     # 左のつま先の角度
     "knee_valgus_result":      (30, 180, COLOR_RED),      # rep終了後のニーイン判定結果
     "shoulder_tilt":           (350, 60,  COLOR_GREEN),   # 肩の傾き
     "hip_tilt":                (350, 90,  COLOR_GREEN),   # 腰の傾き
@@ -317,6 +321,17 @@ def check_camera_view(frame, landmarks) -> bool:
         return False
 
 
+def check_camera_view_from_tiptoe(frame, left_foot_index: Points, left_heel: Points, right_foot_index: Points, right_heel: Points) -> bool:
+    left_tiptoe_deg, right_tiptoe_deg = calculate_tiptoe_deg(left_foot_index, left_heel, right_foot_index, right_heel)
+    draw_label(frame, "left_tiptoe_deg", f"left_tiptoe_deg:{left_tiptoe_deg}")
+    draw_label(frame, "right_tiptoe_deg", f"right_tiptoe_deg:{right_tiptoe_deg}")
+
+    if abs(left_tiptoe_deg - right_tiptoe_deg) < CHECK_CAMERA_VIEW_TIPTOE_DEG_THRESHOLD:
+        return True
+    else:
+        return False
+
+
 def detect_bottom_posture(hip_coordinate: list[int]) -> tuple[int, int, bool]:
     """臀部の速度と、臀部の直近3フレームの情報から算出する加速度からボトム姿勢を見つける"""
     velocity_1 = hip_coordinate[1] - hip_coordinate[0]
@@ -377,7 +392,7 @@ def judge_stance_width(left_elbow: Points, left_shoulder: Points, left_hip: Poin
     return judge
 
 
-def calculate_tiptoe_tilt(left_foot_index: Points, left_heel: Points, right_foot_index: Points, right_heel: Points) -> tuple[float, float]:
+def calculate_tiptoe_deg(left_foot_index: Points, left_heel: Points, right_foot_index: Points, right_heel: Points) -> tuple[float, float]:
     """左足と右足の傾きをそれぞれ算出"""
     """左足も右足もつま先から見たかかとの角度 つま先とかかとに下ろしたy軸の角度"""
     left_dx = left_heel.x - left_foot_index.x
@@ -558,6 +573,9 @@ def main():
                     draw_label(frame, "camera_view_OK", f"camera_view:OK")
                 else:
                     draw_label(frame, "camera_view_NG", f"camera_view:NG")
+
+                global check_camera_view_from_tiptoe_flg
+                check_camera_view_from_tiptoe_flg = check_camera_view_from_tiptoe(frame, pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 
                 # 足幅の良否判定
                 if judge_stance_width(pt["left_elbow"], pt["left_shoulder"], pt["left_hip"], pt["left_heel"], pt["right_elbow"], pt["right_shoulder"], pt["right_hip"], pt["right_heel"]) == "too_wide":
@@ -570,7 +588,7 @@ def main():
                     draw_label(frame, "stance_width_ok", "stance_width_ok")
 
                 # 初めの両足の角度計算
-                first_left_tiptoe_tilt, first_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"]) 
+                first_left_tiptoe_tilt, first_right_tiptoe_tilt = calculate_tiptoe_deg(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"]) 
                 print(f"first_left_tiptoe_tilt, first_right_tiptoe_tilt = {first_left_tiptoe_tilt}, {first_right_tiptoe_tilt}")
 
 
@@ -593,7 +611,7 @@ def main():
                 draw_label(frame, "bottom_frame", "bottom")
 
                 # つま先立ち判定
-                bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = calculate_tiptoe_tilt(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
+                bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = calculate_tiptoe_deg(pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 print(f"bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt = {bottom_left_tiptoe_tilt}, {bottom_right_tiptoe_tilt}")
 
                 result_standing_tiptoe = detect_standing_tiptoe(first_left_tiptoe_tilt, first_right_tiptoe_tilt, bottom_left_tiptoe_tilt, bottom_right_tiptoe_tilt)
