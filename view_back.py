@@ -22,7 +22,7 @@ POINT_HIP_WINDOW = 10
 CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
-CHECK_CAMERA_VIEW_TIPTOE_DEG_THRESHOLD = 15 # 両足のつま先の角度の際から画角異常を判定する際の閾値
+CHECK_CAMERA_VIEW_TIPTOE_DEG_THRESHOLD = 20 # 両足のつま先の角度の際から画角異常を判定する際の閾値
 STANDING_TIPTOE_THRESHOLD = 20 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
 BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
 BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
@@ -30,6 +30,7 @@ BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる�
 
 # フラグ
 camera_view_ok_flg = False
+check_camera_view_from_body_distance_flg = False
 check_camera_view_from_tiptoe_flg = False
 
 
@@ -298,7 +299,7 @@ def get_tilt_from_two_points(frame, point1, point2) -> float:
     return deg_tilt
 
 
-def check_camera_view(frame, landmarks) -> bool:
+def check_camera_view_from_body_distance(frame, landmarks) -> bool:
     """肩・腰・膝・踵の傾きの計算及び描画 これらの情報から画角の異常を判定"""
     shoulder_tilt = get_tilt_from_two_points(frame , landmarks[POSE_LANDMARKS["left_shoulder"]], landmarks[POSE_LANDMARKS["right_shoulder"]])
     draw_label(frame, "shoulder_tilt", f"shoulder_tilt:{shoulder_tilt}")
@@ -395,27 +396,37 @@ def judge_stance_width(left_elbow: Points, left_shoulder: Points, left_hip: Poin
 def calculate_tiptoe_deg(left_foot_index: Points, left_heel: Points, right_foot_index: Points, right_heel: Points) -> tuple[float, float]:
     """左足と右足の傾きをそれぞれ算出"""
     """左足も右足もつま先から見たかかとの角度 つま先とかかとに下ろしたy軸の角度"""
-    left_dx = left_heel.x - left_foot_index.x
+    if left_heel.x <= left_foot_index.x:
+        left_dx = left_foot_index.x - left_heel.x
+    else:
+        left_dx = left_heel.x - left_foot_index.x
     left_dy = left_heel.y - left_foot_index.y
 
     left_angle_rad = math.atan2(left_dx, left_dy)
     
+    left_angle_deg = int(math.degrees(left_angle_rad))
+    
     # ラジアンから度に変換
-    if int(math.degrees(left_angle_rad)) >= 0:
-        left_angle_deg = int(math.degrees(left_angle_rad))
-    else:
-        left_angle_deg = 180 - abs(int(math.degrees(left_angle_rad)))
+    # if int(math.degrees(left_angle_rad)) >= 0:
+    #     left_angle_deg = int(math.degrees(left_angle_rad))
+    # else:
+    #     left_angle_deg = 180 - abs(int(math.degrees(left_angle_rad)))
 
-    right_dx = right_foot_index.x - right_heel.x
-    right_dy = right_foot_index.y - right_heel.y
+    if right_heel.x <= right_foot_index.x:
+        right_dx = right_foot_index.x - right_heel.x
+    else:
+        right_dx = right_heel.x - right_foot_index.x
+    right_dy = right_heel.y - right_foot_index.y
 
     right_angle_rad = math.atan2(right_dx, right_dy)
     
+    right_angle_deg = int(math.degrees(right_angle_rad))
+    
     # ラジアンから度に変換
-    if int(math.degrees(right_angle_rad)) < 0:
-        right_angle_deg = int(abs(math.degrees(right_angle_rad)))
-    else:
-        right_angle_deg = int(180 - math.degrees(right_angle_rad))
+    # if int(math.degrees(right_angle_rad)) < 0:
+    #     right_angle_deg = int(abs(math.degrees(right_angle_rad)))
+    # else:
+    #     right_angle_deg = int(180 - math.degrees(right_angle_rad))
 
     return left_angle_deg, right_angle_deg
 
@@ -568,14 +579,19 @@ def main():
             if rep_state.frame_count == 1:
                 # 画角の異常判定
                 global camera_view_ok_flg
-                camera_view_ok_flg = check_camera_view(frame, landmarks)
+                global check_camera_view_from_body_distance_flg
+                check_camera_view_from_body_distance_flg = check_camera_view_from_body_distance(frame, landmarks)
+                global check_camera_view_from_tiptoe_flg
+                check_camera_view_from_tiptoe_flg = check_camera_view_from_tiptoe(frame, pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
+                
+                # 二つの手法共に画角異常判定であれば最終的に画角異常とみなす
+                if (check_camera_view_from_body_distance_flg == True) or (check_camera_view_from_tiptoe_flg == True):
+                    camera_view_ok_flg = True
+                
                 if camera_view_ok_flg == True:
                     draw_label(frame, "camera_view_OK", f"camera_view:OK")
                 else:
                     draw_label(frame, "camera_view_NG", f"camera_view:NG")
-
-                global check_camera_view_from_tiptoe_flg
-                check_camera_view_from_tiptoe_flg = check_camera_view_from_tiptoe(frame, pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 
                 # 足幅の良否判定
                 if judge_stance_width(pt["left_elbow"], pt["left_shoulder"], pt["left_hip"], pt["left_heel"], pt["right_elbow"], pt["right_shoulder"], pt["right_hip"], pt["right_heel"]) == "too_wide":
