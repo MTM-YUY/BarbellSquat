@@ -97,6 +97,8 @@ BODY_CONNECTIONS = [
     (11, 23), (11, 13), (13, 15), (23, 25), (25, 29), (29, 31),
 ]
 
+HUMAN_OUTLINE = [(15, 16), (16, 30), (30, 29), (29, 15)]
+
 REVIEW_COMMENTS = {
     "knee_valgus": "・臀部を下げる際、膝が内側に入っています。つま先と同じ方向に膝を曲げるようにしましょう\n",
     "caution_barbell_tilt": "・身体が左右でやや傾いています。バーベルが水平となるように注意しましょう\n",
@@ -260,6 +262,15 @@ def resolve_video_path(video_path: str) -> str:
     raise FileNotFoundError(f"動画ファイルが見つかりません: {video_path}")
 
 
+def draw_mediapipe_line_summary(frame, landmarks, frame_shape, COLOR,  LINE_CONNECTIONS: list):
+    h, w = frame_shape[:2]
+    for start_idx, end_idx in LINE_CONNECTIONS:
+        s, e = landmarks[start_idx], landmarks[end_idx]
+        x1, y1 = int(s.x * w), int(s.y * h)
+        x2, y2 = int(e.x * w), int(e.y * h)
+        cv2.line(frame, (x1, y1), (x2, y2), COLOR, 2)
+
+
 def draw_landmarks(frame, landmarks, frame_shape):
     """全身の骨格を描画する"""
     h, w = frame_shape[:2]
@@ -267,12 +278,8 @@ def draw_landmarks(frame, landmarks, frame_shape):
         lm = landmarks[i]
         x, y = int(lm.x * w), int(lm.y * h)
         cv2.circle(frame, (x, y), 5, (0, 255, 0), -1)
-
-    for start_idx, end_idx in BODY_CONNECTIONS:
-        s, e = landmarks[start_idx], landmarks[end_idx]
-        x1, y1 = int(s.x * w), int(s.y * h)
-        x2, y2 = int(e.x * w), int(e.y * h)
-        cv2.line(frame, (x1, y1), (x2, y2), (0, 255, 255), 2)
+    
+    draw_mediapipe_line_summary(frame, landmarks, frame_shape, (0,255,255), BODY_CONNECTIONS)
 
 
 def get_point(landmarks, key: str, frame_shape) -> Points:
@@ -577,6 +584,8 @@ def main():
 
             """rep開始時の処理"""
             if rep_state.frame_count == 1:
+                draw_mediapipe_line_summary(frame, landmarks, frame.shape, COLOR_CYAN, HUMAN_OUTLINE)
+                
                 # 画角の異常判定
                 global camera_view_ok_flg
                 global check_camera_view_from_body_distance_flg
