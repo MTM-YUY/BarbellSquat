@@ -21,6 +21,8 @@ CHECK_CAMERA_VIEW_KNEE_DISTANCE_THRESHOLD = 40 # 画角が正しいか否かを�
 CHECK_CAMERA_VIEW_BODY_DISTANCE_THRESHOLD = 75 # 画角が正しいか否かを判断する閾値：肩・腰・膝の距離の合計
 CHECK_CAMERA_VIEW_RELIABILITY_THRESHOLD = 0.03 # 画角が正常か否かを判断する閾値：MediaPipeの信頼度(左膝)
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = -0.4 # 画角が正常か否かを判断する閾値：肩、手頸の傾きの絶対値
+CHECK_CAMERA_VIEW_BODY_OUTLINE_AREA_THRESHOLD = 45000 # 画角の異常判定に用いる体のアウトラインの面積の閾値
+
 BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
 BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
 
@@ -83,6 +85,8 @@ RIGHT_CONNECTIONS = [
     (23, 25),
     (25, 27),
 ]
+
+BODY_OUTLINE = [(12, 10), (10, 32), (32, 30), (30, 24), (24, 12)]
 
 REVIEW_COMMENTS = {
     "deep_depth": "・臀部を下げすぎています。怪我の原因となるので太ももが床と平衡になる程度で止めましょう\n",
@@ -246,6 +250,15 @@ def resolve_video_path(video_path: str) -> str:
     raise FileNotFoundError(f"動画ファイルが見つかりません: {video_path}")
 
 
+def draw_mediapipe_line_summary(frame, landmarks, frame_shape, COLOR,  LINE_CONNECTIONS: list):
+    h, w = frame_shape[:2]
+    for start_idx, end_idx in LINE_CONNECTIONS:
+        s, e = landmarks[start_idx], landmarks[end_idx]
+        x1, y1 = int(s.x * w), int(s.y * h)
+        x2, y2 = int(e.x * w), int(e.y * h)
+        cv2.line(frame, (x1, y1), (x2, y2), COLOR, 2)
+
+
 def draw_landmarks(frame, landmarks, frame_shape):
     """右半身の骨格を描画する。"""
     h, w = frame_shape[:2]
@@ -253,18 +266,29 @@ def draw_landmarks(frame, landmarks, frame_shape):
         lm = landmarks[i]
         x, y = int(lm.x * w), int(lm.y * h)
         cv2.circle(frame, (x, y), 5, (0, 255, 0), -1)
-
-    for start_idx, end_idx in RIGHT_CONNECTIONS:
-        s, e = landmarks[start_idx], landmarks[end_idx]
-        x1, y1 = int(s.x * w), int(s.y * h)
-        x2, y2 = int(e.x * w), int(e.y * h)
-        cv2.line(frame, (x1, y1), (x2, y2), (0, 255, 255), 2)
+    
+    draw_mediapipe_line_summary(frame, landmarks, frame_shape, (0,255,255), RIGHT_CONNECTIONS)
 
 
 def get_point(landmarks, key: str, frame_shape) -> Points:
     h, w = frame_shape[:2]
     lm = landmarks[POSE_LANDMARKS[key]]
     return Points(int(lm.x * w), int(lm.y * h))
+
+
+def get_pentagon_area(point1, point2, point3, point4, point5) -> float:
+    """4点から得られる四角形の面積を計算"""
+    points = np.array([
+        [point1.x, point1.y],
+        [point2.x, point2.y],
+        [point3.x, point3.y],
+        [point4.x, point4.y],
+        [point5.x, point5.y]
+    ], dtype=np.int32)
+
+    area = cv2.contourArea(points)
+
+    return area
 
 
 def check_camera_view_from_distance(left_shoulder: Points, right_shoulder: Points, left_hip: Points, right_hip: Points, left_knee: Points, right_knee: Points) -> tuple[bool, float]:
@@ -540,16 +564,30 @@ def main():
 
             """rep開始時の処理"""
             if rep_state.frame_count == 1:
+                # 体のアウトラインを描画
+                draw_mediapipe_line_summary(frame, landmarks, frame.shape, COLOR_CYAN, BODY_OUTLINE)
+                
                 # カメラの画角チェック
                 camera_view_ok_flg_from_distance, body_distance = check_camera_view_from_knee_distance(pt["left_knee"], pt["right_knee"])
                 # camera_view_ok_flg_from_distance, body_distance = check_camera_view_from_distance(pt["left_shoulder"], pt["right_shoulder"], pt["left_hip"], pt["right_hip"], pt["left_knee"], pt["right_knee"])
                 camera_view_ok_flg_from_mediapipe_left_knee_reliability, left_elbow_reliability = check_camera_view_from_mediapipe_left_knee_reliability(landmarks)
                 camera_view_form_right_shoulder_wrist, tilt = check_camera_view_form_right_shoulder_wrist(pt["right_shoulder"], pt["right_wrist"])
 
+                # 体のアウトラインの面積を計算，描画
+                body_outline_area = get_pentagon_area(pt["right_shoulder"], pt["right_mouth"], pt["right_foot_index"], pt["right_heel"], pt["right_hip"])
+                draw_text(frame, pt["right_shoulder"].x, (pt["right_shoulder"].y - 30), f"outline_area:{int(body_outline_area)}", COLOR_MAGENTA)
+                
+                check_camera_view_from_body_outline_area_flg = False
+                if CHECK_CAMERA_VIEW_BODY_OUTLINE_AREA_THRESHOLD <= body_outline_area:
+                    check_camera_view_from_body_outline_area_flg = True
+                
                 global camera_view_ok_flg
-                """三つのフラグの内二つがたてば画角を正常とみなす"""
+                """三つのフラグの内二つがたち、かつ体のアウトラインの面積による画角チェックが正常であれば最終的に画角を正常とみなす"""
                 if ((camera_view_ok_flg_from_distance == True) and (camera_view_ok_flg_from_mediapipe_left_knee_reliability == True)) or ((camera_view_ok_flg_from_distance == True) and (camera_view_form_right_shoulder_wrist == True)) or ((camera_view_ok_flg_from_mediapipe_left_knee_reliability == True) and (camera_view_form_right_shoulder_wrist == True)):
-                    camera_view_ok_flg = True
+                    if check_camera_view_from_body_outline_area_flg == True:
+                        camera_view_ok_flg = True
+                    else:
+                        camera_view_ok_flg = False
                 else:
                     camera_view_ok_flg = False
 
