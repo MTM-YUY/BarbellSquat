@@ -23,6 +23,7 @@ CAUTION_THRESHOLD = 3 # バーベルの傾き注意する閾値
 WARNING_THRESHOLD = 5 # バーベルの傾き警告する閾値
 CHECK_CAMERA_VIEW_TILT_THRESHOLD = 10 # 画角の異常を判定する際の閾値：肩・腰・膝・踵の傾きの合計
 CHECK_CAMERA_VIEW_TIPTOE_DEG_THRESHOLD = 20 # 両足のつま先の角度の際から画角異常を判定する際の閾値
+CHECK_CAMERA_VIEW_BODY_OUTLINE_AREA_THRESHOLD = 100000 # 画角の異常判定に用いる体のアウトラインの面積の閾値
 STANDING_TIPTOE_THRESHOLD = 20 # repスタート時とbottom時の足の角度に関してつま先立ち判定とみなす閾値
 BOTTOM_POSTURE_ACCELERATION_THRESHOLD = [-1, 1] # ボトム姿勢検出に用いる臀部の加速度の値
 BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる臀部の速度の値
@@ -32,6 +33,7 @@ BOTTOM_POSTURE_VELOCITY_THRESHOLD = [-3, 3] # ボトム姿勢検出に用いる�
 camera_view_ok_flg = False
 check_camera_view_from_body_distance_flg = False
 check_camera_view_from_tiptoe_flg = False
+check_camera_view_from_body_outline_area_flg = False
 
 
 """ニーイン推論モデル 指定"""
@@ -97,7 +99,7 @@ BODY_CONNECTIONS = [
     (11, 23), (11, 13), (13, 15), (23, 25), (25, 29), (29, 31),
 ]
 
-HUMAN_OUTLINE = [(15, 16), (16, 30), (30, 29), (29, 15)]
+BODY_OUTLINE = [(15, 16), (16, 30), (30, 29), (29, 15)]
 
 REVIEW_COMMENTS = {
     "knee_valgus": "・臀部を下げる際、膝が内側に入っています。つま先と同じ方向に膝を曲げるようにしましょう\n",
@@ -286,6 +288,20 @@ def get_point(landmarks, key: str, frame_shape) -> Points:
     h, w = frame_shape[:2]
     lm = landmarks[POSE_LANDMARKS[key]]
     return Points(int(lm.x * w), int(lm.y * h), lm.z)
+
+
+def get_rectangle_area(point1, point2, point3, point4) -> float:
+    """4点から得られる四角形の面積を計算"""
+    points = np.array([
+        [point1.x, point1.y],
+        [point2.x, point2.y],
+        [point3.x, point3.y],
+        [point4.x, point4.y]
+    ], dtype=np.int32)
+
+    area = cv2.contourArea(points)
+
+    return area
 
 
 def determine_status(hip_deque: deque, threshold: int) -> str:
@@ -584,7 +600,8 @@ def main():
 
             """rep開始時の処理"""
             if rep_state.frame_count == 1:
-                draw_mediapipe_line_summary(frame, landmarks, frame.shape, COLOR_CYAN, HUMAN_OUTLINE)
+                # 体のアウトラインを描画
+                draw_mediapipe_line_summary(frame, landmarks, frame.shape, COLOR_CYAN, BODY_OUTLINE)
                 
                 # 画角の異常判定
                 global camera_view_ok_flg
@@ -593,8 +610,16 @@ def main():
                 global check_camera_view_from_tiptoe_flg
                 check_camera_view_from_tiptoe_flg = check_camera_view_from_tiptoe(frame, pt["left_foot_index"], pt["left_heel"], pt["right_foot_index"], pt["right_heel"])
                 
-                # 二つの手法共に画角異常判定であれば最終的に画角異常とみなす
-                if (check_camera_view_from_body_distance_flg == True) or (check_camera_view_from_tiptoe_flg == True):
+                # 体のアウトラインの面積を計算，描画
+                body_outline_area = get_rectangle_area(pt["left_wrist"], pt["right_wrist"], pt["right_heel"], pt["left_heel"])
+                draw_text(frame, pt["left_wrist"].x, (pt["left_wrist"].y - 30), f"outline_area:{int(body_outline_area)}", COLOR_MAGENTA)
+                
+                global check_camera_view_from_body_outline_area_flg
+                if CHECK_CAMERA_VIEW_BODY_OUTLINE_AREA_THRESHOLD <= body_outline_area:
+                    check_camera_view_from_body_outline_area_flg = True
+                
+                # 二つの手法共に画角異常判定ともに正常、かつ体のアウトラインの面積による画角の異常判定が正常であれば最終的に正常と見なす
+                if ((check_camera_view_from_body_distance_flg == True) or (check_camera_view_from_tiptoe_flg == True)) and (check_camera_view_from_body_outline_area_flg == True):
                     camera_view_ok_flg = True
                 
                 if camera_view_ok_flg == True:
