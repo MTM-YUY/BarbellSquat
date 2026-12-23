@@ -88,7 +88,7 @@ def infer_csv(file_path):
         confidence = probs[0, predicted_class].item()
     return CLASS_NAMES[predicted_class], confidence
 
-def one_dimension_cnn(input_csv_path):
+def evaluate_squat_depth(input_csv_path):
     csv_files = glob.glob(input_csv_path)
     if not csv_files:
         print("inference_data にCSVが見つかりません。")

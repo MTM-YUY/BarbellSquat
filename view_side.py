@@ -630,17 +630,19 @@ def main():
             csv_buf.flush(csv_point_path, csv_theta_path)
 
             # CSV書き込み完了後に推論
-            pred, conf = one_dimension_cnn(csv_point_path)
+            pred, conf = evaluate_squat_depth(csv_point_path)
             depth_inference_log.append((rep_state.count, pred, conf, camera_view_ok_flg))
-            if pred == "shallow":
-                rep_state.review_flg["shallow_depth"] = True
-                rep_state.review_flg["deep_depth"] = False
-            elif pred == "deep":
-                rep_state.review_flg["deep_depth"] = True
-                rep_state.review_flg["shallow_depth"] = False
-            elif pred == "true":
-                rep_state.review_flg["shallow_depth"] = False
-                rep_state.review_flg["deep_depth"] = False
+            # 信頼度が0.8以上の時に修正点に関与
+            if 0.8 <= conf:
+                if pred == "shallow":
+                    rep_state.review_flg["shallow_depth"] = True
+                    rep_state.review_flg["deep_depth"] = False
+                elif pred == "deep":
+                    rep_state.review_flg["deep_depth"] = True
+                    rep_state.review_flg["shallow_depth"] = False
+                elif pred == "true":
+                    rep_state.review_flg["shallow_depth"] = False
+                    rep_state.review_flg["deep_depth"] = False
 
 
             rep_state.end_rep()

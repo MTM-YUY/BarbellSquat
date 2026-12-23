@@ -718,10 +718,12 @@ def main():
                 _, pred, conf = infer_results[0]
                 print(f"[Rep {rep_state.count}] ニーイン推論: {pred} (予測確率: {conf:.4f})")
                 knee_valgus_inference_log.append((rep_state.count, pred, conf, camera_view_ok_flg))
-                if pred == "knee_valgus":
-                    rep_state.review_flg["knee_valgus"] = True
-                elif pred == "not_knee_valgus":
-                    rep_state.review_flg["knee_valgus"] = False
+                # 信頼度が0.8以上の時に修正点に関与
+                if 0.8 <= conf:
+                    if pred == "knee_valgus":
+                        rep_state.review_flg["knee_valgus"] = True
+                    elif pred == "not_knee_valgus":
+                        rep_state.review_flg["knee_valgus"] = False
 
         if rep_state.is_recording == False and rep_state.count >= 1:
             if rep_state.review_flg["knee_valgus"] == True:
